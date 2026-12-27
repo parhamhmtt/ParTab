@@ -11,7 +11,10 @@ function fixture(kind) {
   function element() {
     const events = {};
     return {
-      hidden: true,
+      open: false,
+      showModal() { this.open = true; },
+      close() { this.open = false; },
+      contains(target) { return target === this || target === this.child; },
       addEventListener(type, cb) { events[type] = cb; },
       emit(type, extra = {}) {
         const e = { target: row, pointerId: 1, pointerType: 'touch', isPrimary: true,
@@ -63,7 +66,7 @@ test('tap downloads, movement cancels and delete is excluded', () => {
   list.emit('click');
   list.emit('pointerdown', {target: {closest: () => true}});
   hold();
-  assert.equal(nodes.peek.hidden, true);
+  assert.equal(nodes.peek.open, false);
   assert.deepEqual(calls, ['download']);
 });
 
@@ -71,11 +74,20 @@ test('hold shows literal text, release consumes click, next click works', async 
   const {list, window, calls, hold, nodes} = fixture('text');
   list.emit('pointerdown');
   await hold();
-  assert.equal(nodes.peek.hidden, false);
+  assert.equal(nodes.peek.open, true);
   assert.equal(nodes['peek-body'].child.textContent, '<i>literal</i>');
   window.emit('pointerup');
-  assert.equal(nodes.peek.hidden, true);
+  assert.equal(nodes.peek.open, true);
   assert.equal(list.emit('click').prevented, true);
+  const overlay = nodes.peek;
+  overlay.emit('click', {target: overlay});
+  assert.equal(overlay.open, true);
+  overlay.emit('pointerdown', {target: nodes['peek-body']});
+  overlay.emit('click', {target: nodes['peek-body']});
+  assert.equal(overlay.open, true);
+  overlay.emit('pointerdown', {target: overlay});
+  overlay.emit('click', {target: overlay});
+  assert.equal(overlay.open, false);
   assert.deepEqual(calls, ['/preview/a%20b']);
   list.emit('pointerdown');
   window.emit('pointerup');
@@ -83,16 +95,22 @@ test('hold shows literal text, release consumes click, next click works', async 
   assert.equal(calls.at(-1), 'download');
 });
 
-test('media stops when a press is interrupted', async () => {
+test('media stays interactive until dismissal', async () => {
   for (const kind of ['video', 'audio']) {
     const {list, window, hold, nodes} = fixture(kind);
     list.emit('pointerdown', {pointerType: 'mouse'});
     await hold();
     const media = nodes['peek-body'].child;
+    window.emit('pointerup');
     window.emit('pointercancel');
+    window.emit('blur');
+    assert.equal(nodes.peek.open, true);
+    assert.equal(media.controls, true);
+    assert.equal(media.paused, undefined);
+    nodes.peek.emit('cancel');
     assert.equal(media.paused, true);
     assert.equal(media.src, undefined);
-    assert.equal(nodes.peek.hidden, true);
+    assert.equal(nodes.peek.open, false);
   }
 });
 
@@ -100,9 +118,38 @@ test('PDF navigation and release', async () => {
   const {list, window, calls, hold, nodes} = fixture('pdf');
   list.emit('pointerdown');
   await hold();
-  window.emit('pointermove', {clientX: -80});
+  window.emit('pointerup');
+  assert.equal(nodes.peek.open, true);
+  nodes.peek.emit('pointerdown', {target: nodes['peek-body'].child, pointerId: 2});
+  window.emit('pointerup', {pointerId: 2, clientX: -80});
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(calls, ['/preview/a%20b?page=1', '/preview/a%20b?page=2']);
+  assert.equal(nodes.peek.open, true);
+  nodes.peek.emit('cancel');
+  assert.equal(nodes.peek.open, false);
+});
+
+test('release while loading and dragging from the image to the backdrop keep it open', async () => {
+  const {list, window, hold, nodes} = fixture('image');
+  list.emit('pointerdown', {pointerType: 'mouse'});
+  hold();
   window.emit('pointerup');
-  assert.equal(nodes.peek.hidden, true);
+  const dialog = nodes.peek;
+  dialog.emit('pointerdown', {target: nodes['peek-body'].child});
+  dialog.emit('click', {target: dialog});
+  assert.equal(dialog.open, true);
+  dialog.emit('pointerdown', {target: dialog});
+  dialog.emit('click', {target: dialog});
+  assert.equal(dialog.open, false);
+});
+
+test('keyboard release leaves preview open and Escape dismisses it', async () => {
+  const {list, window, hold, nodes} = fixture('text');
+  list.emit('keydown', {key: ' ', pointerId: undefined});
+  const loading = hold();
+  window.emit('keyup', {key: ' ', pointerId: undefined});
+  await loading;
+  assert.equal(nodes.peek.open, true);
+  nodes.peek.emit('cancel');
+  assert.equal(nodes.peek.open, false);
 });

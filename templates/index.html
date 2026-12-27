@@ -319,19 +319,30 @@
     }
     .file-item[data-preview]:focus-visible { outline: 2px solid var(--accent); }
     #peek-tip { color: #97a1b4; font: .76rem var(--font-display); margin: -4px 0 12px; }
-    #peek {
+    html:has(#peek[open]) { overflow: hidden; }
+    #peek[open] {
       position: fixed;
       inset: 0;
-      z-index: 2000;
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      max-width: none;
+      max-height: none;
+      border: 0;
+      color: var(--text);
       display: grid;
       place-items: center;
-      pointer-events: none;
+      overscroll-behavior: contain;
       background: rgba(3, 5, 10, .72);
-      -webkit-backdrop-filter: blur(14px);
-      backdrop-filter: blur(14px);
       animation: peek-in .16s ease-out;
     }
-    #peek[hidden] { display: none; }
+    #peek::backdrop {
+      background: transparent;
+      -webkit-backdrop-filter: blur(14px);
+      backdrop-filter: blur(14px);
+    }
+    #peek-body img { touch-action: pan-y pinch-zoom; }
     #peek figure {
       margin: 0;
       width: min(92vw, 760px);
@@ -370,7 +381,7 @@
     #peek-body > * {
       grid-area: 1 / 1;
       max-height: 65vh;
-      max-height: 65dvh;
+      max-height: min(65dvh, max(80px, 100dvh - 144px));
       min-width: 0;
       max-width: 100%;
     }
@@ -382,14 +393,15 @@
       color: #e2e8f4;
       white-space: pre-wrap;
       overflow-wrap: anywhere;
-      overflow: hidden;
+      overflow: auto;
+      overscroll-behavior: contain;
       text-align: start;
       font: .85rem/1.65 var(--font-mono);
     }
     @keyframes peek-in { from { opacity: 0; } }
     @keyframes peek-card { from { transform: translateY(8px) scale(.96); } }
     @media (prefers-reduced-motion: reduce) {
-      #peek, #peek figure { animation: none; }
+      #peek[open], #peek figure { animation: none; }
     }
 
     .file-item:hover {
@@ -1318,8 +1330,8 @@
     </div>
   </div>
 
-  <p id="peek-tip" hidden>Hold to preview · Release to close</p>
-  <div id="peek" hidden>
+  <p id="peek-tip" hidden>Hold to preview · Tap outside to close</p>
+  <dialog id="peek" aria-labelledby="peek-name">
     <figure>
       <figcaption>
         <strong id="peek-name" dir="auto"></strong>
@@ -1328,7 +1340,7 @@
       <div id="peek-body"></div>
       <div id="peek-hint"></div>
     </figure>
-  </div>
+  </dialog>
 
   <div id="file-list">
     <div class="empty">No files yet.</div>
@@ -2092,6 +2104,8 @@
       const hint = document.getElementById('peek-hint');
       let press = null;
       let blockClick = false;
+      let outsidePress = false;
+      let swipe = null;
 
       function closePreview() {
         if (!press) return;
@@ -2105,7 +2119,9 @@
           old.media.load();
         }
         if (old.objectURL) URL.revokeObjectURL(old.objectURL);
-        overlay.hidden = true;
+        swipe = null;
+        outsidePress = false;
+        if (overlay.open) overlay.close();
         body.replaceChildren();
       }
 
@@ -2128,7 +2144,7 @@
           body.replaceChildren(img);
           const controls = item.touch ? 'Swipe sideways' : 'Scroll or use ← →';
           hint.textContent = 'Page ' + page + ' / ' + item.pages +
-            (item.pages > 1 ? ' · ' + controls : '') + ' · Release to close';
+            (item.pages > 1 ? ' · ' + controls : '') + ' · Tap outside to close';
         } catch {
           if (!request.signal.aborted) body.textContent = 'Could not preview this PDF.';
         }
@@ -2143,9 +2159,9 @@
         blockClick = true;
         document.getElementById('peek-name').textContent = item.name;
         document.getElementById('peek-size').textContent = item.size;
-        hint.textContent = 'Release to close';
+        hint.textContent = 'Tap outside to close';
         body.textContent = 'Loading preview…';
-        overlay.hidden = false;
+        overlay.showModal();
         if (item.kind === 'pdf') return showPage(item, 1);
         if (item.kind === 'text') {
           item.request = new AbortController();
@@ -2161,7 +2177,7 @@
             item.text = pre;
             const label = /\.(docx|xlsx|pptx)$/i.test(item.name) ? 'Text excerpt · ' : '';
             hint.textContent = label + (pre.scrollHeight > pre.clientHeight ?
-              (item.touch ? 'Drag to scroll · ' : 'Scroll to read · ') : '') + 'Release to close';
+              (item.touch ? 'Drag to scroll · ' : 'Scroll to read · ') : '') + 'Tap outside to close';
           } catch {
             if (press === item) body.textContent = 'Text preview unavailable.';
           }
@@ -2180,7 +2196,7 @@
         }
         item.media = node;
         node.playsInline = true;
-        node.controls = item.kind === 'audio';
+        node.controls = true;
         node.src = item.url;
         body.replaceChildren(node);
         try {
@@ -2189,10 +2205,10 @@
           if (press !== item || error.name !== 'NotAllowedError') return;
           if (item.kind === 'video') {
             node.muted = true;
-            hint.textContent = 'Muted · Release to close';
+            hint.textContent = 'Muted · Tap outside to close';
             node.play().catch(() => {});
           } else {
-            body.textContent = 'Your browser blocked audio playback.';
+            hint.textContent = 'Press play to listen · Tap outside to close';
           }
         }
       }
@@ -2237,42 +2253,64 @@
       }, true);
 
       window.addEventListener('pointermove', event => {
-        if (!press || event.pointerId !== press.id) return;
-        const dx = event.clientX - press.x, dy = event.clientY - press.y;
-        if (!press.open) {
-          if (Math.hypot(dx, dy) > 10) {
-            blockClick = true;
-            closePreview();
-          }
-        } else if (press.kind === 'pdf' && Math.abs(dx) > 64) {
-          showPage(press, press.page - Math.sign(dx));
-          press.x = event.clientX;
-        } else if (press.text && press.touch) {
-          press.text.scrollTop -= dy;
-          press.y = event.clientY;
+        if (!press || press.open || event.pointerId !== press.id) return;
+        if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) {
+          blockClick = true;
+          closePreview();
         }
       });
-      list.addEventListener('touchmove', event => {
-        if (press?.open && event.cancelable) event.preventDefault();
-      }, { passive: false });
-      window.addEventListener('wheel', event => {
-        if (!press?.open || event.ctrlKey) return;
+
+      // The press that opened the dialog may end over the backdrop. Only a
+      // new click that also started outside the card can dismiss it.
+      overlay.addEventListener('pointerdown', event => {
+        outsidePress = event.target === overlay && event.isPrimary && event.button === 0;
+        swipe = null;
+        if (press?.kind === 'pdf' && body.contains(event.target) && event.isPrimary) {
+          swipe = { id: event.pointerId, x: event.clientX, y: event.clientY };
+        }
+      });
+      overlay.addEventListener('click', event => {
+        if (outsidePress && event.target === overlay) closePreview();
+        outsidePress = false;
+      });
+      overlay.addEventListener('cancel', event => {
         event.preventDefault();
-        if (press.text) press.text.scrollTop += event.deltaY;
-        if (press.kind === 'pdf' && (!press.lastWheel || event.timeStamp - press.lastWheel > 280)) {
+        closePreview();
+      });
+      overlay.addEventListener('wheel', event => {
+        if (press?.kind !== 'pdf' || event.ctrlKey || !event.deltaY) return;
+        event.preventDefault();
+        if (!press.lastWheel || event.timeStamp - press.lastWheel > 280) {
           showPage(press, press.page + Math.sign(event.deltaY));
           press.lastWheel = event.timeStamp;
         }
       }, { passive: false });
 
-      function release(event) {
-        if (press && event.pointerId === press.id) closePreview();
+      window.addEventListener('pointerup', event => {
+        if (!press) return;
+        if (!press.open && press.id === event.pointerId) closePreview();
+        if (swipe && swipe.id === event.pointerId) {
+          const dx = event.clientX - swipe.x;
+          if (Math.abs(dx) > 64 && Math.abs(dx) > Math.abs(event.clientY - swipe.y)) {
+            showPage(press, press.page - Math.sign(dx));
+          }
+          swipe = null;
+        }
+      }, true);
+      function cancelPending() {
+        outsidePress = false;
+        swipe = null;
+        if (!press?.open) closePreview();
       }
-      window.addEventListener('pointerup', release, true);
-      window.addEventListener('pointercancel', release, true);
-      window.addEventListener('blur', closePreview);
+      window.addEventListener('pointercancel', cancelPending, true);
+      window.addEventListener('blur', cancelPending);
       window.addEventListener('pagehide', closePreview);
-      document.addEventListener('visibilitychange', () => { if (document.hidden) closePreview(); });
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          cancelPending();
+          press?.media?.pause();
+        }
+      });
       list.addEventListener('keydown', event => {
         const row = event.target.closest('.file-item[data-preview]');
         if (!row || row !== event.target) return;
@@ -2284,15 +2322,14 @@
         }
       });
       window.addEventListener('keydown', event => {
-        if (event.key === 'Escape') closePreview();
-        if (!press?.open || !event.key.startsWith('Arrow')) return;
+        if (!press?.open || !(press.text || press.kind === 'pdf') || !event.key.startsWith('Arrow')) return;
         event.preventDefault();
         const delta = ['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 1;
         if (press.kind === 'pdf') showPage(press, press.page + delta);
         if (press.text) press.text.scrollTop += delta * 60;
       });
       window.addEventListener('keyup', event => {
-        if (event.key === ' ' && press && press.id === undefined) closePreview();
+        if (event.key === ' ' && press && !press.open && press.id === undefined) closePreview();
       });
     }
     setupQuickPreview(fileListEl);
