@@ -3,7 +3,10 @@ import html
 from http.cookies import SimpleCookie
 import json
 import mimetypes
+import os
 import queue
+import subprocess
+import sys
 import threading
 from pathlib import Path
 import time
@@ -21,6 +24,30 @@ from .security import access_manager, describe_user_agent
 
 ACCESS_COOKIE = "partab_access"
 UPLOAD_FINALIZE_LOCK = threading.Lock()
+
+
+FIREWALL_LOCK = threading.Lock()
+FIREWALL_ARGS = (
+    'advfirewall firewall add rule name="ParTab" dir=in action=allow '
+    'protocol=TCP localport={port} profile=private remoteip=LocalSubnet'
+)
+
+
+def run_firewall_rule():
+    system = Path(os.environ["SystemRoot"]) / "System32"
+    powershell = system / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    args = FIREWALL_ARGS.format(port=int(state.port))
+    script = (
+        "$ErrorActionPreference = 'Stop'; "
+        '$proc = Start-Process -FilePath "$env:SystemRoot\\System32\\netsh.exe" '
+        f"-ArgumentList '{args}' -Verb RunAs -Wait -PassThru; "
+        "exit $proc.ExitCode"
+    )
+    result = subprocess.run(
+        [str(powershell), "-NoProfile", "-NonInteractive", "-Command", script],
+        cwd=system, timeout=120,
+    )
+    return result.returncode == 0
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -95,6 +122,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
             if path == "/api/security/decision":
                 self._api_security_decision()
+                return
+
+            if path == "/api/system/firewall":
+                self._api_firewall()
                 return
 
             if path == "/api/system/exit":
@@ -419,16 +450,48 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _local_windows_page(self):
+        return (
+            sys.platform == "win32"
+            and self.client_address[0] in {"127.0.0.1", "::1"}
+            and self.headers.get("Host") in {
+                f"localhost:{state.port}", f"127.0.0.1:{state.port}", f"[::1]:{state.port}"
+            }
+        )
+
+    def _api_firewall(self):
+        self.close_connection = True
+        if (
+            not self._local_windows_page()
+            or self.headers.get("Origin") != "http://" + self.headers["Host"]
+            or self.headers.get("X-ParTab-Host-Action") != "firewall"
+        ):
+            self._respond_json(403, {"error": "invalid_host_action"})
+            return
+        if not FIREWALL_LOCK.acquire(blocking=False):
+            self._respond_json(409, {"error": "busy"})
+            return
+        try:
+            success = run_firewall_rule()
+        except (OSError, subprocess.TimeoutExpired):
+            success = False
+        finally:
+            FIREWALL_LOCK.release()
+        self._respond_json(200 if success else 500, {"ok": success})
+
     def _serve_index(self):
         body = (
             get_html_page()
             .replace("__SERVER_URL__", state.url)
             .replace("__PORT__", str(state.port))
+            .replace("__FIREWALL_ARGS__", FIREWALL_ARGS.format(port=state.port))
+            .replace("__FIREWALL_VISIBILITY__", "" if self._local_windows_page() else "hidden")
             .encode()
         )
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Frame-Options", "DENY")
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         self.wfile.write(body)

@@ -531,29 +531,65 @@
       display: grid;
     }
 
+    #run-firewall {
+      margin-left: auto;
+      padding: 10px 16px;
+      border: 0;
+      border-radius: 9px;
+      font: inherit;
+      font-weight: 600;
+      color: var(--bg);
+      background: var(--accent);
+      cursor: pointer;
+    }
+    #run-firewall:disabled { opacity: .65; cursor: default; }
+    #help-popup .help-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    #run-firewall:hover:not(:disabled) { background: var(--accent2); }
+
+    #firewall-status { color: #bbc2d0; }
+
+    #help-popup .help-command {
+      margin-top: 16px;
+      color: #a7afc0;
+      font-size: .78rem;
+      font-weight: 600;
+    }
+
     #help-popup {
+      font-family: var(--font-display);
+      padding: clamp(16px, 4vw, 24px);
+      max-height: 90vh;
+      overflow-y: auto;
       width: min(92vw, 620px);
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 18px;
-      padding: 24px;
-      line-height: 1.6;
+      line-height: 1.5;
       color: var(--text);
       font-size: .85rem;
     }
 
     #help-popup h3 {
-      margin-bottom: 14px;
+      font-size: 1.15rem;
+      margin-bottom: 6px;
       color: var(--accent);
       font-family: var(--font-display);
     }
 
     #help-popup .code-block {
       position: relative;
-      margin: 12px 0;
+      margin: 6px 0 16px;
     }
 
     #help-popup code {
+      font: .8rem/1.65 var(--font-mono);
+      overflow-wrap: anywhere;
       display: block;
       padding: 12px 44px 12px 12px;
       background: #0d0f14;
@@ -582,6 +618,10 @@
     #help-popup .copy-btn:hover {
       color: var(--accent);
       border-color: var(--accent);
+    }
+
+    #help-popup .help-github {
+      margin-top: 12px;
     }
 
     #help-popup a {
@@ -1795,6 +1835,30 @@
       const helpLink = document.getElementById('help-link');
       const helpOverlay = document.getElementById('help-overlay');
 
+      const runFirewall = document.getElementById('run-firewall');
+      const status = document.getElementById('firewall-status');
+      runFirewall.addEventListener('click', async () => {
+        if (!window.confirm('Add a persistent Windows Firewall rule for TCP port __PORT__? Only devices on the local subnet of a private network will be allowed by this rule.')) return;
+        runFirewall.disabled = true;
+        status.textContent = 'Approve the Windows administrator prompt to continue.';
+        try {
+          const response = await fetch('/api/system/firewall', {
+            method: 'POST',
+            headers: { 'X-ParTab-Host-Action': 'firewall' }
+          });
+          if (response.status === 409) {
+            status.textContent = 'A firewall request is already in progress.';
+            runFirewall.disabled = false;
+            return;
+          }
+          if (!response.ok || !(await response.json()).ok) throw new Error();
+          status.textContent = 'Firewall rule added for TCP port __PORT__.';
+        } catch {
+          status.textContent = 'Could not confirm the change. Try again or copy the command below.';
+          runFirewall.disabled = false;
+        }
+      });
+
       helpLink.addEventListener('click', () => {
         helpOverlay.classList.add('open');
       });
@@ -2089,16 +2153,10 @@
     <div id="help-popup">
       <h3>Need Help?</h3>
 
-      <p>
-        Windows Firewall may block incoming connections.
-      </p>
-
-      <p>
-        Run PowerShell as Administrator and execute:
-      </p>
-
+      <p id="firewall-status" role="status">Allow local connections on port __PORT__ (private networks only).</p>
+      <p class="help-command">PowerShell (Administrator)</p>
       <div class="code-block">
-        <code>netsh advfirewall firewall add rule name="ParTab" dir=in action=allow protocol=TCP localport=__PORT__</code>
+        <code>netsh __FIREWALL_ARGS__</code>
 
         <button class="copy-btn" title="Copy">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -2108,14 +2166,13 @@
         </button>
       </div>
 
-      <p>
-        Check my GitHub for updates:
-      </p>
+      <div class="help-actions">
+        <button id="run-firewall" __FIREWALL_VISIBILITY__ type="button">Run in PowerShell</button>
+      </div>
 
-      <p>
-        <a href="https://github.com/Parhamhmtt" target="_blank">
-          github.com/Parhamhmtt
-        </a>
+      <p class="help-github">
+        Check my GitHub for updates:<br>
+        <a href="https://github.com/Parhamhmtt" target="_blank" rel="noopener">github.com/Parhamhmtt</a>
       </p>
     </div>
   </div>
