@@ -531,7 +531,22 @@
       display: grid;
     }
 
+    #run-firewall {
+      padding: 10px 16px;
+      border: 0;
+      border-radius: 9px;
+      font: inherit;
+      font-weight: 600;
+      color: var(--bg);
+      background: var(--accent);
+      cursor: pointer;
+    }
+    #run-firewall:disabled { opacity: .65; cursor: default; }
+    #firewall-status { margin-top: 6px; }
+
     #help-popup {
+      max-height: 90vh;
+      overflow-y: auto;
       width: min(92vw, 620px);
       background: var(--surface);
       border: 1px solid var(--border);
@@ -1795,6 +1810,30 @@
       const helpLink = document.getElementById('help-link');
       const helpOverlay = document.getElementById('help-overlay');
 
+      const runFirewall = document.getElementById('run-firewall');
+      const status = document.getElementById('firewall-status');
+      runFirewall.addEventListener('click', async () => {
+        if (!window.confirm('Add a persistent Windows Firewall rule for TCP port __PORT__? Only devices on the local subnet of a private network will be allowed by this rule.')) return;
+        runFirewall.disabled = true;
+        status.textContent = 'Approve the Windows administrator prompt to continue.';
+        try {
+          const response = await fetch('/api/system/firewall', {
+            method: 'POST',
+            headers: { 'X-ParTab-Host-Action': 'firewall' }
+          });
+          if (response.status === 409) {
+            status.textContent = 'A firewall request is already in progress.';
+            runFirewall.disabled = false;
+            return;
+          }
+          if (!response.ok || !(await response.json()).ok) throw new Error();
+          status.textContent = 'Firewall rule added for TCP port __PORT__.';
+        } catch {
+          status.textContent = 'Could not confirm the change. Try again or copy the command below.';
+          runFirewall.disabled = false;
+        }
+      });
+
       helpLink.addEventListener('click', () => {
         helpOverlay.classList.add('open');
       });
@@ -2093,12 +2132,15 @@
         Windows Firewall may block incoming connections.
       </p>
 
-      <p>
-        Run PowerShell as Administrator and execute:
-      </p>
+      <div __FIREWALL_VISIBILITY__>
+        <button id="run-firewall" type="button">Run in PowerShell</button>
+        <div id="firewall-status" role="status">Allow incoming TCP connections on port __PORT__ from the local subnet on private networks only. Windows may ask for administrator approval.</div>
+      </div>
+
+      <p>To add the rule manually, run this in PowerShell as Administrator.</p>
 
       <div class="code-block">
-        <code>netsh advfirewall firewall add rule name="ParTab" dir=in action=allow protocol=TCP localport=__PORT__</code>
+        <code>netsh __FIREWALL_ARGS__</code>
 
         <button class="copy-btn" title="Copy">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
