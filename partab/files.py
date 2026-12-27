@@ -1,6 +1,7 @@
 from datetime import datetime
 
 from .paths import UPLOAD_DIR
+from .preview import preview_kind
 
 
 def human_size(n: int) -> str:
@@ -18,6 +19,7 @@ def list_uploads():
             stat = p.stat()
             items.append({
                 "name": p.name,
+                "preview": preview_kind(p),
                 "size": human_size(stat.st_size),
                 "mtime": datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M"),
             })

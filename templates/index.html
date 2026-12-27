@@ -310,6 +310,88 @@
       transition: border-color .15s;
     }
 
+    .file-item[data-preview] {
+      cursor: pointer;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      touch-action: pan-y pinch-zoom;
+    }
+    .file-item[data-preview]:focus-visible { outline: 2px solid var(--accent); }
+    #peek-tip { color: #97a1b4; font: .76rem var(--font-display); margin: -4px 0 12px; }
+    #peek {
+      position: fixed;
+      inset: 0;
+      z-index: 2000;
+      display: grid;
+      place-items: center;
+      pointer-events: none;
+      background: rgba(3, 5, 10, .72);
+      -webkit-backdrop-filter: blur(14px);
+      backdrop-filter: blur(14px);
+      animation: peek-in .16s ease-out;
+    }
+    #peek[hidden] { display: none; }
+    #peek figure {
+      margin: 0;
+      width: min(92vw, 760px);
+      background: #10131b;
+      border: 1px solid #343946;
+      border-radius: 20px;
+      overflow: hidden;
+      box-shadow: 0 24px 80px #0009;
+      font-family: var(--font-display);
+      animation: peek-card .18s ease-out;
+    }
+    #peek figcaption, #peek-hint {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 14px 18px;
+    }
+    #peek-name {
+      flex: 1;
+      font-size: .94rem;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #peek-size { color: var(--accent); font: .76rem var(--font-mono); }
+    #peek-hint { justify-content: center; color: #b4bfd2; font-size: .8rem; text-align: center; }
+    #peek-body {
+      background: #07090e;
+      display: grid;
+      place-items: center;
+      min-height: min(26vh, 200px);
+      color: #b4bfd2;
+      font-size: .9rem;
+      text-align: center;
+    }
+    #peek-body > * {
+      grid-area: 1 / 1;
+      max-height: 65vh;
+      max-height: 65dvh;
+      min-width: 0;
+      max-width: 100%;
+    }
+    #peek-body img, #peek-body video { width: 100%; object-fit: contain; }
+    #peek-body audio { width: min(86%, 420px); }
+    #peek-body pre {
+      width: 100%;
+      padding: 18px;
+      color: #e2e8f4;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      overflow: hidden;
+      text-align: start;
+      font: .85rem/1.65 var(--font-mono);
+    }
+    @keyframes peek-in { from { opacity: 0; } }
+    @keyframes peek-card { from { transform: translateY(8px) scale(.96); } }
+    @media (prefers-reduced-motion: reduce) {
+      #peek, #peek figure { animation: none; }
+    }
+
     .file-item:hover {
       border-color: #35394a;
     }
@@ -1236,6 +1318,18 @@
     </div>
   </div>
 
+  <p id="peek-tip" hidden>Hold to preview · Release to close</p>
+  <div id="peek" hidden>
+    <figure>
+      <figcaption>
+        <strong id="peek-name" dir="auto"></strong>
+        <span id="peek-size"></span>
+      </figcaption>
+      <div id="peek-body"></div>
+      <div id="peek-hint"></div>
+    </figure>
+  </div>
+
   <div id="file-list">
     <div class="empty">No files yet.</div>
   </div>
@@ -1991,18 +2085,232 @@
       xhr.send(fd);
     });
 
+    // Keep gestures on the list so live file refreshes need no new listeners.
+    function setupQuickPreview(list) {
+      const overlay = document.getElementById('peek');
+      const body = document.getElementById('peek-body');
+      const hint = document.getElementById('peek-hint');
+      let press = null;
+      let blockClick = false;
+
+      function closePreview() {
+        if (!press) return;
+        const old = press;
+        press = null;
+        clearTimeout(old.timer);
+        old.request?.abort();
+        if (old.media) {
+          old.media.pause();
+          old.media.removeAttribute('src');
+          old.media.load();
+        }
+        if (old.objectURL) URL.revokeObjectURL(old.objectURL);
+        overlay.hidden = true;
+        body.replaceChildren();
+      }
+
+      async function showPage(item, page) {
+        if (page < 1 || page > item.pages || page === item.page) return;
+        item.request?.abort();
+        const request = item.request = new AbortController();
+        item.page = page;
+        try {
+          const response = await fetch(item.url + '?page=' + page, { signal: request.signal });
+          if (!response.ok) throw new Error();
+          const blob = await response.blob();
+          if (request.signal.aborted) return;
+          item.pages = Number(response.headers.get('X-Page-Count')) || 1;
+          if (item.objectURL) URL.revokeObjectURL(item.objectURL);
+          item.objectURL = URL.createObjectURL(blob);
+          const img = new Image();
+          img.alt = 'Page ' + page;
+          img.src = item.objectURL;
+          body.replaceChildren(img);
+          const controls = item.touch ? 'Swipe sideways' : 'Scroll or use ← →';
+          hint.textContent = 'Page ' + page + ' / ' + item.pages +
+            (item.pages > 1 ? ' · ' + controls : '') + ' · Release to close';
+        } catch {
+          if (!request.signal.aborted) body.textContent = 'Could not preview this PDF.';
+        }
+      }
+
+      async function openPreview(item) {
+        if (press !== item) return;
+        item.open = true;
+        if (item.id !== undefined && list.setPointerCapture) {
+          try { list.setPointerCapture(item.id); } catch { /* The pointer may have left the page. */ }
+        }
+        blockClick = true;
+        document.getElementById('peek-name').textContent = item.name;
+        document.getElementById('peek-size').textContent = item.size;
+        hint.textContent = 'Release to close';
+        body.textContent = 'Loading preview…';
+        overlay.hidden = false;
+        if (item.kind === 'pdf') return showPage(item, 1);
+        if (item.kind === 'text') {
+          item.request = new AbortController();
+          try {
+            const response = await fetch(item.url, { signal: item.request.signal });
+            if (!response.ok) throw new Error();
+            const value = await response.text();
+            if (press !== item) return;
+            const pre = document.createElement('pre');
+            pre.dir = 'auto';
+            pre.textContent = value || 'Empty file';
+            body.replaceChildren(pre);
+            item.text = pre;
+            const label = /\.(docx|xlsx|pptx)$/i.test(item.name) ? 'Text excerpt · ' : '';
+            hint.textContent = label + (pre.scrollHeight > pre.clientHeight ?
+              (item.touch ? 'Drag to scroll · ' : 'Scroll to read · ') : '') + 'Release to close';
+          } catch {
+            if (press === item) body.textContent = 'Text preview unavailable.';
+          }
+          return;
+        }
+
+        const node = document.createElement(item.kind === 'image' ? 'img' : item.kind);
+        node.onerror = () => {
+          if (press === item) body.textContent = 'Preview unavailable for this file.';
+        };
+        if (item.kind === 'image') {
+          node.alt = item.name;
+          node.src = item.url;
+          body.replaceChildren(node);
+          return;
+        }
+        item.media = node;
+        node.playsInline = true;
+        node.controls = item.kind === 'audio';
+        node.src = item.url;
+        body.replaceChildren(node);
+        try {
+          await node.play();
+        } catch (error) {
+          if (press !== item || error.name !== 'NotAllowedError') return;
+          if (item.kind === 'video') {
+            node.muted = true;
+            hint.textContent = 'Muted · Release to close';
+            node.play().catch(() => {});
+          } else {
+            body.textContent = 'Your browser blocked audio playback.';
+          }
+        }
+      }
+
+      function begin(row, event) {
+        closePreview();
+        const item = press = {
+          id: event.pointerId, x: event.clientX, y: event.clientY,
+          touch: event.pointerType === 'touch', kind: row.dataset.preview,
+          name: row.querySelector('.file-name').textContent,
+          size: row.dataset.size, pages: 1, page: 0,
+          url: '/preview/' + row.dataset.file
+        };
+        item.timer = setTimeout(() => openPreview(item), 500);
+      }
+
+      function targetRow(event) {
+        if (event.target.closest('.danger')) return null;
+        return event.target.closest('.file-item[data-preview]');
+      }
+      list.addEventListener('pointerdown', event => {
+        if (!event.isPrimary) { closePreview(); return; }
+        blockClick = false;
+        const row = targetRow(event);
+        if (row && event.button === 0) begin(row, event);
+      });
+      list.addEventListener('contextmenu', event => {
+        if (press?.touch || press?.open || blockClick && event.pointerType === 'touch') event.preventDefault();
+      });
+      list.addEventListener('dragstart', event => {
+        if (press) event.preventDefault();
+      });
+      list.addEventListener('click', event => {
+        if (blockClick && (event.detail !== 0 || event.pointerType)) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          blockClick = false;
+          return;
+        }
+        const row = targetRow(event);
+        if (row && !event.target.closest('.file-actions')) row.querySelector('a[download]').click();
+      }, true);
+
+      window.addEventListener('pointermove', event => {
+        if (!press || event.pointerId !== press.id) return;
+        const dx = event.clientX - press.x, dy = event.clientY - press.y;
+        if (!press.open) {
+          if (Math.hypot(dx, dy) > 10) {
+            blockClick = true;
+            closePreview();
+          }
+        } else if (press.kind === 'pdf' && Math.abs(dx) > 64) {
+          showPage(press, press.page - Math.sign(dx));
+          press.x = event.clientX;
+        } else if (press.text && press.touch) {
+          press.text.scrollTop -= dy;
+          press.y = event.clientY;
+        }
+      });
+      list.addEventListener('touchmove', event => {
+        if (press?.open && event.cancelable) event.preventDefault();
+      }, { passive: false });
+      window.addEventListener('wheel', event => {
+        if (!press?.open || event.ctrlKey) return;
+        event.preventDefault();
+        if (press.text) press.text.scrollTop += event.deltaY;
+        if (press.kind === 'pdf' && (!press.lastWheel || event.timeStamp - press.lastWheel > 280)) {
+          showPage(press, press.page + Math.sign(event.deltaY));
+          press.lastWheel = event.timeStamp;
+        }
+      }, { passive: false });
+
+      function release(event) {
+        if (press && event.pointerId === press.id) closePreview();
+      }
+      window.addEventListener('pointerup', release, true);
+      window.addEventListener('pointercancel', release, true);
+      window.addEventListener('blur', closePreview);
+      window.addEventListener('pagehide', closePreview);
+      document.addEventListener('visibilitychange', () => { if (document.hidden) closePreview(); });
+      list.addEventListener('keydown', event => {
+        const row = event.target.closest('.file-item[data-preview]');
+        if (!row || row !== event.target) return;
+        if (event.key === ' ') {
+          event.preventDefault();
+          if (!event.repeat) begin(row, event);
+        } else if (event.key === 'Enter' && !press) {
+          row.querySelector('a[download]').click();
+        }
+      });
+      window.addEventListener('keydown', event => {
+        if (event.key === 'Escape') closePreview();
+        if (!press?.open || !event.key.startsWith('Arrow')) return;
+        event.preventDefault();
+        const delta = ['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 1;
+        if (press.kind === 'pdf') showPage(press, press.page + delta);
+        if (press.text) press.text.scrollTop += delta * 60;
+      });
+      window.addEventListener('keyup', event => {
+        if (event.key === ' ' && press && press.id === undefined) closePreview();
+      });
+    }
+    setupQuickPreview(fileListEl);
+
     async function loadFiles() {
       try {
         const r = await fetch('/api/files');
         const files = await r.json();
 
+        document.getElementById('peek-tip').hidden = !files.some(f => f.preview);
         if (!files.length) {
           fileListEl.innerHTML = '<div class="empty">No files yet. ParTab something!</div>';
           return;
         }
 
         fileListEl.innerHTML = files.map((f, i) => `
-          <div class="file-item">
+          <div class="file-item" data-file="${encodeURIComponent(f.name)}" data-size="${esc(f.size)}"
+               ${f.preview ? `data-preview="${esc(f.preview)}" tabindex="0" aria-describedby="peek-tip"` : ''}>
             <div class="file-icon">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M13 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V9z"/>
@@ -2016,7 +2324,7 @@
             </div>
 
             <div class="file-actions">
-              <a href="/download/${encodeURIComponent(f.name)}" download>
+              <a href="/download/${encodeURIComponent(f.name)}" download draggable="false">
                 <button class="btn-icon" title="Download">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <polyline points="8 17 12 21 16 17"/>
@@ -2039,7 +2347,7 @@
           </div>
         `).join('');
 
-        document.querySelectorAll('.btn-icon.danger').forEach(btn => {
+        fileListEl.querySelectorAll('.btn-icon.danger').forEach(btn => {
           const idx = parseInt(btn.dataset.idx, 10);
           btn.addEventListener('click', () => deleteFile(files[idx].name));
         });

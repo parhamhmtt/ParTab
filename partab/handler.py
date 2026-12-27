@@ -1,5 +1,4 @@
 import http.server
-import html
 from http.cookies import SimpleCookie
 import json
 import mimetypes
@@ -18,6 +17,7 @@ from .events import broker
 from .files import human_size, list_uploads
 from .page import get_html_page, get_waiting_page
 from .paths import UPLOAD_DIR, UPLOAD_TMP_DIR, resource_path
+from .preview import serve_preview
 from .qr import generate_qr_png
 from .security import access_manager, describe_user_agent
 
@@ -87,6 +87,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._api_security_pending()
             elif path == "/events":
                 self._serve_events()
+            elif path.startswith("/preview/"):
+                name = urllib.parse.unquote(path[len("/preview/"):])
+                page = urllib.parse.parse_qs(parsed.query).get("page", ["1"])[0]
+                serve_preview(self, name, page)
             elif path.startswith("/download/"):
                 filename = urllib.parse.unquote(path[len("/download/"):])
                 self._serve_file(filename)
@@ -552,7 +556,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(size))
         self.send_header(
             "Content-Disposition",
-            f'attachment; filename="{html.escape(safe)}"'
+            f"attachment; filename*=UTF-8''{urllib.parse.quote(safe)}"
         )
         self.end_headers()
 
