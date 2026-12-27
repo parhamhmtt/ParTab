@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from partab import handler
+from partab import handler, windows_folder
 
 
 @patch.object(handler.state, "ip", "192.168.1.8")
@@ -19,10 +19,10 @@ class OpenUploadsTests(unittest.TestCase):
         self.req._respond_json = Mock()
 
     @patch.object(handler.sys, "platform", "win32")
-    @patch.object(handler.os, "startfile", create=True)
+    @patch.object(handler, "open_windows_folder")
     def test_windows_opens_only_uploads(self, start):
         self.req.do_POST()
-        start.assert_called_once_with(str(handler.UPLOAD_DIR), "explore")
+        start.assert_called_once_with(handler.UPLOAD_DIR)
         self.req._respond_json.assert_called_once_with(200, {"ok": True})
 
     @patch.object(handler.sys, "platform", "linux")
@@ -36,7 +36,7 @@ class OpenUploadsTests(unittest.TestCase):
         self.req._respond_json.assert_called_once_with(500, {"error": "open_failed"})
 
     @patch.object(handler.sys, "platform", "win32")
-    @patch.object(handler.os, "startfile", create=True)
+    @patch.object(handler, "open_windows_folder")
     def test_remote_and_invalid_requests_denied(self, start):
         for key in self.req.headers.copy():
             with patch.dict(self.req.headers, {key: "invalid"}):
@@ -47,3 +47,32 @@ class OpenUploadsTests(unittest.TestCase):
         self.req.do_POST()
         self.assertEqual(self.req._respond_json.call_args.args[0], 403)
         start.assert_not_called()
+
+
+class ExplorerTests(unittest.TestCase):
+    def test_restore_then_focus(self):
+        api = Mock()
+        api.IsIconic.side_effect = [True, False]
+        windows_folder._activate(api, 42)
+        api.ShowWindowAsync.assert_called_once_with(42, 9)
+        api.SetForegroundWindow.assert_called_once_with(42)
+        api.SetWindowPos.assert_not_called()
+
+    def test_visible_window_and_focus_denied(self):
+        api = Mock()
+        api.IsIconic.return_value = False
+        api.SetForegroundWindow.return_value = False
+        windows_folder._activate(api, 42)
+        api.ShowWindowAsync.assert_not_called()
+        api.SetWindowPos.assert_called_once_with(42, 0, 0, 0, 0, 0, 0x4043)
+
+    def test_no_matching_folder(self):
+        api = Mock()
+        windows_folder._activate(api, 0)
+        self.assertFalse(api.mock_calls)
+
+    @patch.object(windows_folder, "_explorer_handle", side_effect=OSError())
+    @patch.object(windows_folder.os, "startfile", create=True)
+    def test_open_when_lookup_unavailable(self, start, lookup):
+        windows_folder.open_windows_folder(handler.UPLOAD_DIR)
+        start.assert_called_once_with(str(handler.UPLOAD_DIR), "explore", show_cmd=1)
