@@ -1208,7 +1208,7 @@
   <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;">
     <div class="section-title" style="margin-bottom:0">Files in uploads/</div>
     <div style="display:flex; gap:6px;">
-      <button class="btn-icon" id="download-all-btn" title="Download all files" style="width:auto; padding:0 10px; gap:6px; display:flex; align-items:center; font-family:var(--font-mono); font-size:.7rem;">
+      <button class="btn-icon" id="download-all-btn" data-action="__ALL_ACTION__" title="Download all files" style="width:auto; padding:0 10px; gap:6px; display:flex; align-items:center; font-family:var(--font-mono); font-size:.7rem;">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <polyline points="8 17 12 21 16 17"/>
           <line x1="12" y1="12" x2="12" y2="21"/>
@@ -2119,7 +2119,26 @@
       }
     }
 
-    document.getElementById('download-all-btn').addEventListener('click', downloadAll);
+    const allButton = document.getElementById('download-all-btn');
+    if (allButton.dataset.action === 'open') {
+      allButton.title = 'Open uploads folder';
+      allButton.addEventListener('click', async () => {
+        allButton.disabled = true;
+        try {
+          const response = await fetch('/api/system/open-uploads', {
+            method: 'POST',
+            headers: { 'X-ParTab-Host-Action': 'open-uploads' }
+          });
+          if (!response.ok) throw new Error();
+        } catch {
+          toast('Could not open the uploads folder', 'error');
+        } finally {
+          allButton.disabled = false;
+        }
+      });
+    } else {
+      allButton.addEventListener('click', downloadAll);
+    }
     document.getElementById('delete-all-btn').addEventListener('click', deleteAll);
   </script>
 

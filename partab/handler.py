@@ -124,6 +124,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._api_security_decision()
                 return
 
+            if path == "/api/system/open-uploads":
+                self._api_open_uploads()
+                return
+
             if path == "/api/system/firewall":
                 self._api_firewall()
                 return
@@ -450,6 +454,37 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _can_open_uploads(self):
+        names = {"localhost", "127.0.0.1", "[::1]"}
+        if state.ip:
+            names.add(state.ip)
+        return self._is_host_client() and self.headers.get("Host") in {
+            f"{name}:{state.port}" for name in names
+        }
+
+    def _api_open_uploads(self):
+        self.close_connection = True
+        if (
+            not self._can_open_uploads()
+            or self.headers.get("Origin") != "http://" + self.headers["Host"]
+            or self.headers.get("X-ParTab-Host-Action") != "open-uploads"
+        ):
+            self._respond_json(403, {"error": "invalid_host_action"})
+            return
+
+        try:
+            if not UPLOAD_DIR.is_dir():
+                raise NotADirectoryError(UPLOAD_DIR)
+            if sys.platform == "win32":
+                os.startfile(str(UPLOAD_DIR), "explore")
+            else:
+                opener = "open" if sys.platform == "darwin" else "xdg-open"
+                subprocess.run([opener, str(UPLOAD_DIR)], check=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            self._respond_json(500, {"error": "open_failed"})
+            return
+        self._respond_json(200, {"ok": True})
+
     def _local_windows_page(self):
         return (
             sys.platform == "win32"
@@ -484,6 +519,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             get_html_page()
             .replace("__SERVER_URL__", state.url)
             .replace("__PORT__", str(state.port))
+            .replace("__ALL_ACTION__", "open" if self._can_open_uploads() else "download")
             .replace("__FIREWALL_ARGS__", FIREWALL_ARGS.format(port=state.port))
             .replace("__FIREWALL_VISIBILITY__", "" if self._local_windows_page() else "hidden")
             .encode()
