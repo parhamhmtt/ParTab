@@ -14,7 +14,6 @@ import urllib.parse
 import uuid
 
 from . import state
-from .windows_folder import open_windows_folder
 from .events import broker
 from .files import human_size, list_uploads
 from .page import get_html_page, get_waiting_page
@@ -477,14 +476,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not UPLOAD_DIR.is_dir():
                 raise NotADirectoryError(UPLOAD_DIR)
             if sys.platform == "win32":
-                open_windows_folder(UPLOAD_DIR)
+                os.startfile(str(UPLOAD_DIR), "explore")
             else:
                 opener = "open" if sys.platform == "darwin" else "xdg-open"
                 subprocess.run([opener, str(UPLOAD_DIR)], check=True, timeout=10)
         except (OSError, subprocess.SubprocessError):
             self._respond_json(500, {"error": "open_failed"})
             return
-        self._respond_json(200, {"ok": True})
+        self._respond_json(200, {"ok": True, "explorer": sys.platform == "win32"})
 
     def _local_windows_page(self):
         return (

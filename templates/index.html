@@ -247,6 +247,12 @@
       line-height: 1.4;
     }
 
+    #toast.show.folder-opened {
+      max-width: 92vw;
+      white-space: normal;
+      text-align: center;
+    }
+
     #toast {
       position: fixed;
       bottom: 50px;
@@ -2062,13 +2068,13 @@
 
     let toastTimer;
 
-    function toast(msg, type = '') {
+    function toast(msg, type = '', duration = 2800) {
       const el = document.getElementById('toast');
       el.textContent = msg;
       el.className = 'show ' + type;
 
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => el.className = '', 2800);
+      toastTimer = setTimeout(() => el.className = '', duration);
     }
 
     async function downloadAll() {
@@ -2130,6 +2136,10 @@
             headers: { 'X-ParTab-Host-Action': 'open-uploads' }
           });
           if (!response.ok) throw new Error();
+          const result = await response.json();
+          if (result.explorer) {
+            toast('Uploads opened in File Explorer. Maximize its window to see your files.', 'success folder-opened', 5500);
+          }
         } catch {
           toast('Could not open the uploads folder', 'error');
         } finally {
