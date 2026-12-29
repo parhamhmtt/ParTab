@@ -2129,12 +2129,12 @@
         if (page < 1 || page > item.pages || page === item.page) return;
         item.request?.abort();
         const request = item.request = new AbortController();
-        item.page = page;
         try {
           const response = await fetch(item.url + '?page=' + page, { signal: request.signal });
           if (!response.ok) throw new Error();
           const blob = await response.blob();
           if (request.signal.aborted) return;
+          item.page = page;
           item.pages = Number(response.headers.get('X-Page-Count')) || 1;
           if (item.objectURL) URL.revokeObjectURL(item.objectURL);
           item.objectURL = URL.createObjectURL(blob);

@@ -33,6 +33,11 @@ function fixture(kind) {
   let timer;
   const list = element(), window = element(), document = element();
   const nodes = {}, calls = [];
+  let fetchImpl = async url => {
+    calls.push(url);
+    return {ok: true, text: async () => '<i>literal</i>', blob: async () => new Blob(['x']),
+      headers: { get: () => '2' }};
+  };
   document.getElementById = id => nodes[id] ??= element();
   document.createElement = element;
   const row = {
@@ -44,13 +49,9 @@ function fixture(kind) {
     list, window, document, AbortController, URL, Image: element,
     setTimeout(fn, delay) { assert.equal(delay, 500); timer = fn; },
     clearTimeout() { timer = null; },
-    fetch: async url => {
-      calls.push(url);
-      return {ok: true, text: async () => '<i>literal</i>', blob: async () => new Blob(['x']),
-        headers: { get: () => '2' }};
-    }
+    fetch: (...args) => fetchImpl(...args)
   });
-  return {list, window, calls, nodes, hold: () => timer?.()};
+  return {list, window, calls, nodes, hold: () => timer?.(), setFetch: fn => { fetchImpl = fn; }};
 }
 
 test('tap downloads, movement cancels and delete is excluded', () => {
@@ -127,6 +128,33 @@ test('PDF navigation and release', async () => {
   assert.equal(nodes.peek.open, true);
   nodes.peek.emit('cancel');
   assert.equal(nodes.peek.open, false);
+});
+
+test('failed PDF navigation does not advance the current page', async () => {
+  const {list, window, calls, hold, nodes, setFetch} = fixture('pdf');
+  let first = true;
+  list.emit('pointerdown');
+  await hold();
+  window.emit('pointerup');
+  await new Promise(resolve => setImmediate(resolve));
+
+  // The fixture's fetch is replaced only for the next navigation request.
+  // The initial page has already loaded and established page 1 as current.
+  setFetch(async url => {
+    calls.push(url);
+    if (first) {
+      first = false;
+      return {ok: false, headers: {get: () => '2'}};
+    }
+    return {ok: true, blob: async () => new Blob(['x']), headers: {get: () => '2'}};
+  });
+  nodes.peek.emit('pointerdown', {target: nodes['peek-body'].child, pointerId: 2});
+  window.emit('pointerup', {pointerId: 2, clientX: -80});
+  await new Promise(resolve => setImmediate(resolve));
+  nodes.peek.emit('pointerdown', {target: nodes['peek-body'].child, pointerId: 3});
+  window.emit('pointerup', {pointerId: 3, clientX: -80});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ['/preview/a%20b?page=1', '/preview/a%20b?page=2', '/preview/a%20b?page=2']);
 });
 
 test('release while loading and dragging from the image to the backdrop keep it open', async () => {
