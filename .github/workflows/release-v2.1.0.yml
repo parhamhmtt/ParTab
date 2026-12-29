@@ -1,0 +1,67 @@
+name: Build and verify ParTab v2.1.0
+on:
+  push:
+    branches: [release/partab-v2.1.0]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install -r requirements.txt "pyinstaller>=6.12,<7"
+      - run: python -m pip check
+      - run: python -m unittest discover -s tests
+      - run: node --test tests/test_preview.js tests/test_resume.js
+      - name: Bundle Windows x64 executable
+        run: >-
+          python -m PyInstaller --clean --onefile --name ParTab-v2.1.0
+          --icon assets/app.ico --add-data "templates:templates" --add-data "assets:assets"
+          --collect-all pypdfium2 --collect-all pypdfium2_raw
+          --collect-all qrcode --collect-all psutil --collect-all PIL
+          --python-option "X utf8" ParTab.py
+      - name: Inspect bundled dependencies
+        run: |
+          $archive = pyi-archive_viewer -r -b dist/ParTab-v2.1.0.exe | Out-String
+          foreach ($item in 'python312.dll','pdfium.dll','pypdfium2','PIL.Image','psutil','qrcode','index.html','waiting.html','logo.png','manifest.webmanifest') {
+            if (!$archive.Contains($item)) { throw "Missing $item" }
+          }
+      - run: python tools/check_exe.py dist/ParTab-v2.1.0.exe
+      - name: Calculate SHA256
+        run: |
+          $hash = (Get-FileHash dist/ParTab-v2.1.0.exe -Algorithm SHA256).Hash
+          "$hash  ParTab-v2.1.0.exe" | Set-Content dist/ParTab-v2.1.0.exe.sha256 -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-windows
+          path: dist/ParTab-v2.1.0.exe*
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-windows
+      - run: sha256sum -c ParTab-v2.1.0.exe.sha256
+      - name: Publish new release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create v2.1.0 ParTab-v2.1.0.exe ParTab-v2.1.0.exe.sha256 \
+            --target "$GITHUB_SHA" --title "ParTab v2.1.0" \
+            --notes "Windows x64 standalone build. Download ParTab-v2.1.0.exe and run it from a writable folder. Python is included. This update adds resumable uploads, queue removal, Quick Preview and home-screen icons. Keep the upload tab open to resume after a Wi-Fi interruption. Video playback depends on browser codec support."
