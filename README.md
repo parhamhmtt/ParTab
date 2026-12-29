@@ -37,10 +37,10 @@ in your browser. No account, cloud storage, or mobile app required.
 ### Run from source
 
 On the computer that will host ParTab, install Git and Python 3.10 or later.
-To try this branch in a fresh checkout, run:
+Open a terminal and run these commands to install and start ParTab.
 
 ```bash
-git clone --branch feature/resumable-uploads https://github.com/parhamhmtt/ParTab.git
+git clone https://github.com/parhamhmtt/ParTab.git
 cd ParTab
 python -m pip install -r requirements.txt
 python ParTab.py
