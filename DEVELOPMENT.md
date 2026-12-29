@@ -72,7 +72,7 @@ Run from the repository root:
 
 ```bash
 python -m unittest discover -s tests
-node --test tests/test_preview.js tests/test_resume.js
+node --test tests/test_preview.js tests/test_resume.js tests/test_home_screen.js
 ```
 
 For a manual reconnect test, start uploading a large file from a second device.

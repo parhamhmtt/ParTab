@@ -16,7 +16,7 @@ import uuid
 from . import state, transfers
 from .events import broker
 from .files import human_size, list_uploads
-from .page import get_html_page, get_waiting_page
+from .page import app_icon, get_html_page, get_waiting_page
 from .paths import UPLOAD_DIR, UPLOAD_TMP_DIR, resource_path
 from .preview import serve_preview
 from .qr import generate_qr_png
@@ -62,6 +62,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path.rstrip("/") or "/"
+
+            # Installers may request public branding without an approval cookie.
+            if path == "/manifest.webmanifest":
+                manifest = resource_path("assets/manifest.webmanifest").read_bytes()
+                return self._respond(200, "application/manifest+json", manifest)
+            icon = re.fullmatch(r"/assets/icon-(180|192|512)\.png", path)
+            if icon:
+                return self._respond(200, "image/png", app_icon(int(icon[1])))
 
             if path == "/api/access/status":
                 self._api_access_status(parsed)

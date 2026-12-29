@@ -57,6 +57,18 @@ the terminal, for example `http://192.168.1.42:8889`.
 Use the address shown on your computer. The **Local URL** only works on
 the host itself.
 
+### 📲 Add ParTab to your home screen
+
+Open the Mobile URL on your phone and tap **Add to Home Screen** above the
+upload area. Accept the installation prompt if one appears, or follow the guide:
+
+- **Android (Chrome):** Tap **⋮ → Add to Home screen**, then confirm the shortcut or installation.
+- **iPhone or iPad (Safari):** Tap **Share → Add to Home Screen → Add**.
+
+On local HTTP addresses, expect a shortcut that may open in your browser.
+The icon connects to the saved host address. Keep ParTab running on the computer
+and re-add the icon if its IP address or port changes.
+
 ## 📱 Using ParTab
 
 ### Upload files
