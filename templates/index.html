@@ -387,6 +387,7 @@
     }
     #peek-body img, #peek-body video { width: 100%; object-fit: contain; }
     #peek-body audio { width: min(86%, 420px); }
+    #peek-body a { display: block; margin-top: 12px; color: var(--accent); }
     #peek-body pre {
       width: 100%;
       padding: 18px;
@@ -502,6 +503,8 @@
       white-space: nowrap;
       color: var(--text);
     }
+
+    .queue-item .btn-icon { flex: none; font-size: 1.2rem; color: var(--text); }
 
     #qr-section {
       display: flex;
@@ -2016,7 +2019,7 @@
 
       uploadBtn.style.display = 'block';
 
-      selectedFiles.forEach(f => {
+      selectedFiles.forEach((f, index) => {
         const d = document.createElement('div');
         d.className = 'queue-item';
 
@@ -2026,9 +2029,23 @@
             <polyline points="13 2 13 9 20 9"/>
           </svg>
           <span>${esc(f.name)}</span>
-          <span style="color:var(--muted); flex-shrink:0">${humanSize(f.size)}</span>
+          <span style="color:var(--muted); flex:none">${humanSize(f.size)}</span>
         `;
 
+        if (!uploadBtn.disabled) {
+          const remove = document.createElement('button');
+          remove.type = 'button';
+          remove.className = 'btn-icon danger';
+          remove.textContent = '×';
+          remove.title = 'Remove ' + f.name + ' from queue';
+          remove.setAttribute('aria-label', remove.title);
+          remove.addEventListener('click', () => {
+            selectedFiles.splice(index, 1);
+            fileInput.value = '';
+            renderQueue();
+          });
+          d.appendChild(remove);
+        }
         queueList.appendChild(d);
       });
     }
@@ -2114,6 +2131,7 @@
       const count = selectedFiles.length;
       let savedBytes = 0;
       fileInput.disabled = uploadBtn.disabled = true;
+      renderQueue();
       progressWrap.style.display = 'block';
       try {
         while (selectedFiles.length) {
@@ -2228,7 +2246,20 @@
 
         const node = document.createElement(item.kind === 'image' ? 'img' : item.kind);
         node.onerror = () => {
-          if (press === item) body.textContent = 'Preview unavailable for this file.';
+          if (press !== item) return;
+          if (item.kind !== 'video') {
+            body.textContent = 'Preview unavailable for this file.';
+            return;
+          }
+          const message = document.createElement('p');
+          message.textContent = 'This video couldn’t play in your browser.';
+          const link = document.createElement('a');
+          link.href = '/download/' + encodeURIComponent(item.name);
+          link.download = item.name;
+          link.textContent = 'Download video';
+          message.appendChild(link);
+          body.replaceChildren(message);
+          hint.textContent = 'Tap outside to close';
         };
         if (item.kind === 'image') {
           node.alt = item.name;
@@ -2248,7 +2279,9 @@
           if (item.kind === 'video') {
             node.muted = true;
             hint.textContent = 'Muted · Tap outside to close';
-            node.play().catch(() => {});
+            node.play().catch(() => {
+              if (press === item && body.contains(node)) hint.textContent = 'Press play · Tap outside to close';
+            });
           } else {
             hint.textContent = 'Press play to listen · Tap outside to close';
           }

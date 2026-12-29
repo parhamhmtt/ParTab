@@ -24,6 +24,7 @@ function fixture(kind) {
         return e;
       },
       replaceChildren(child) { this.child = child; },
+      appendChild(child) { this.child = child; },
       play() { return Promise.resolve(); },
       pause() { this.paused = true; },
       removeAttribute(name) { delete this[name]; },
@@ -113,6 +114,19 @@ test('media stays interactive until dismissal', async () => {
     assert.equal(media.src, undefined);
     assert.equal(nodes.peek.open, false);
   }
+});
+
+test('unplayable movies offer a download and still dismiss', async () => {
+  const {list, hold, nodes} = fixture('video');
+  list.emit('pointerdown');
+  await hold();
+  const video = nodes['peek-body'].child;
+  video.onerror();
+  const link = nodes['peek-body'].child.child;
+  assert.equal(link.href, '/download/a%20b');
+  assert.equal(link.download, 'a b');
+  nodes.peek.emit('cancel');
+  assert.equal(video.paused, true);
 });
 
 test('PDF navigation and release', async () => {

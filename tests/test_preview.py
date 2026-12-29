@@ -54,8 +54,11 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(self.headers["X-Content-Type-Options"], "nosniff")
 
     def test_streams_and_ranges(self):
-        for ext, mime in [("png", "image/png"), ("mp4", "video/mp4"), ("mp3", "audio/mpeg")]:
+        for ext, mime in [("png", "image/png"), ("mp4", "video/mp4"), ("mp3", "audio/mpeg"),
+                          ("MKV", "video/x-matroska"), ("avi", "video/x-msvideo"),
+                          ("m4v", "video/mp4"), ("ogv", "video/ogg")]:
             name = "test." + ext
+            self.assertEqual(preview.preview_kind(self.root / name), mime.split("/")[0])
             (self.root / name).write_bytes(b"0123456789")
             self.assertEqual(self.get(name), b"0123456789")
             self.assertEqual(self.headers["Content-Type"], mime)
