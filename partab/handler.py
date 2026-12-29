@@ -4,6 +4,7 @@ import json
 import mimetypes
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -12,7 +13,7 @@ import time
 import urllib.parse
 import uuid
 
-from . import state
+from . import state, transfers
 from .events import broker
 from .files import human_size, list_uploads
 from .page import get_html_page, get_waiting_page
@@ -144,7 +145,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._respond_json(403, {"error": "approval_required"})
                 return
 
-            if path == "/upload":
+            if path.startswith("/api/uploads/"):
+                self._resumable_upload(path.removeprefix("/api/uploads/"))
+            elif path == "/upload":
                 self._handle_upload()
             else:
                 self._not_found()
@@ -585,6 +588,74 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._respond(200, "application/json", b'{"ok":true}')
             except Exception:
                 pass
+
+    def _resumable_upload(self, action):
+        manager = transfers.upload_manager
+        owner = self.headers.get("X-Upload-Key", "")
+        transfer = self.headers.get("X-ParTab-Transfer-ID", "")
+        uid = self.headers.get("X-Upload-ID", "")
+
+        def error(code, reason):
+            # A rejected chunk can leave unread bytes on a keep-alive socket.
+            self.close_connection = True
+            self._respond_json(code, {"error": reason}, headers={"Connection": "close"})
+
+        if not re.fullmatch(r"[a-f0-9]{32}", owner) or not re.fullmatch(r"[\w-]{1,80}", transfer):
+            return error(400, "invalid_transfer")
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if self.headers.get("Transfer-Encoding") or (action in ("status", "complete") and length):
+                return error(400, "invalid_body")
+            if action == "init":
+                data = self._read_json_body() or {}
+                name, size = data.get("name"), data.get("size")
+                if (not isinstance(name, str) or not name.strip()
+                        or any(c in name for c in "/\\:\x00") or len(name.encode()) > 255
+                        or type(size) is not int or not 0 <= size < 2**53):
+                    return error(400, "invalid_file")
+                session, _, _ = manager.init_upload(
+                    name=name, size=size, resume_key=transfer, owner_key=owner)
+                uid = session.upload_id
+            elif action == "chunk":
+                if length <= 0:
+                    return error(400, "empty_chunk")
+                self.connection.settimeout(60)
+                manager.append_chunk(upload_id=uid, owner_key=owner,
+                                     offset=int(self.headers.get("X-Upload-Offset", "-1")),
+                                     content_length=length, stream=self.rfile)
+            elif action == "complete":
+                with UPLOAD_FINALIZE_LOCK:
+                    name, created = manager.complete(uid, owner)
+                if created:
+                    broker.publish("clients", "files_changed", {"action": "upload", "files": [name]})
+            elif action != "status":
+                return error(404, "unknown_action")
+            info = manager.status(uid, owner)
+        except transfers.UploadForbidden:
+            return error(403, "forbidden")
+        except transfers.UploadNotFound:
+            return error(404, "unknown_upload")
+        except transfers.UploadTooLargeChunk:
+            return error(413, "chunk_too_large")
+        except transfers.OffsetMismatch as exc:
+            self.close_connection = True
+            return self._respond_json(409, {"offset": exc.current_offset})
+        except ValueError:
+            return error(400, "invalid_upload")
+        except (ConnectionError, TimeoutError):
+            self.close_connection = True
+            broker.publish("clients", "upload_aborted", {"id": transfer})
+            return
+
+        if action in ("init", "chunk") or (action == "complete" and created):
+            event = {"init": "started", "chunk": "progress", "complete": "completed"}[action]
+            broker.publish("clients", "upload_" + event, {
+                "id": transfer, "name": info["name"], "loaded": info["offset"],
+                "total": info["size"], "device": describe_user_agent(self._client_user_agent()),
+                "ip": self.client_address[0],
+                "percent": round(100 * info["offset"] / info["size"], 1) if info["size"] else 100,
+            })
+        self._respond_json(200, info)
 
     def _handle_upload(self):
         content_type = self.headers.get("Content-Type", "")

@@ -147,6 +147,13 @@ Uploaded files are stored in:
 uploads/
 ```
 
+Keep the tab open during uploads. If Wi-Fi drops, ParTab retries automatically
+and resumes from the bytes saved on the host. If retries stop, tap **Upload Files**
+again with the same selection. Files already saved are removed from the queue.
+Reloading the page, closing it, or reselecting files starts a new transfer.
+Inactive partial uploads expire after 24 hours and are cleaned up on startup
+or subsequent upload activity.
+
 While an upload is running, other connected ParTab pages receive its progress in real time through SSE.
 
 Example:

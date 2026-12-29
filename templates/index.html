@@ -1939,6 +1939,7 @@
     dropzone.addEventListener('drop', e => {
       e.preventDefault();
       dropzone.classList.remove('drag-over');
+      if (uploadBtn.disabled) return;
       selectedFiles = Array.from(e.dataTransfer.files);
       renderQueue();
     });
@@ -2024,7 +2025,7 @@
             <path d="M13 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V9z"/>
             <polyline points="13 2 13 9 20 9"/>
           </svg>
-          <span>${f.name}</span>
+          <span>${esc(f.name)}</span>
           <span style="color:var(--muted); flex-shrink:0">${humanSize(f.size)}</span>
         `;
 
@@ -2044,57 +2045,98 @@
       return n.toFixed(1) + ' ' + u[i];
     }
 
+    // Keep the key with this exact File so unrelated files never share a prefix.
+    const uploadSessions = new WeakMap();
+
+    async function uploadFile(file, progress) {
+      if (!uploadSessions.has(file)) {
+        const bytes = crypto.getRandomValues(new Uint8Array(16));
+        const key = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+        uploadSessions.set(file, {key, transfer: makeTransferId()});
+      }
+      const session = uploadSessions.get(file);
+      localTransferIds.add(session.transfer);
+
+      async function request(action, body, offset = 0) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 45000);
+        try {
+          const response = await fetch('/api/uploads/' + action, {
+            method: 'POST', body, signal: controller.signal,
+            headers: {
+              'X-Upload-Key': session.key,
+              'X-ParTab-Transfer-ID': session.transfer,
+              'X-Upload-ID': session.id || '',
+              'X-Upload-Offset': String(offset)
+            }
+          });
+          if (!response.ok) {
+            const error = new Error('Upload failed (' + response.status + ')');
+            error.permanent = ![408, 409, 429, 502, 503, 504].includes(response.status);
+            throw error;
+          }
+          return await response.json();
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+
+      let retries = 0;
+      try {
+        while (true) {
+          try {
+            let state = session.id ? await request('status') :
+              await request('init', JSON.stringify({name: file.name, size: file.size}));
+            session.id = state.upload_id;
+            progress(state.offset);
+            while (state.offset < file.size) {
+              const start = state.offset;
+              state = await request('chunk', file.slice(start, start + 2 * 1024 * 1024), start);
+              retries = 0;
+              progress(state.offset);
+            }
+            if (!state.complete) await request('complete');
+            return;
+          } catch (error) {
+            if (error.permanent || retries >= 12) throw error;
+            progressLabel.textContent = 'Upload paused · Reconnecting…';
+            await new Promise(resolve => setTimeout(resolve, Math.min(1000 * 2 ** retries++, 10000)));
+          }
+        }
+      } finally {
+        rememberLocalTransfer(session.transfer);
+      }
+    }
+
     uploadBtn.addEventListener('click', async () => {
-      if (!selectedFiles.length) return;
-
-      const fd = new FormData();
-      selectedFiles.forEach(f => fd.append('file', f, f.name));
-
+      if (!selectedFiles.length || uploadBtn.disabled) return;
+      const total = selectedFiles.reduce((sum, file) => sum + file.size, 0);
+      const count = selectedFiles.length;
+      let savedBytes = 0;
+      fileInput.disabled = uploadBtn.disabled = true;
       progressWrap.style.display = 'block';
-      uploadBtn.disabled = true;
-      progressBar.style.width = '0%';
-
-      const transferId = makeTransferId();
-      rememberLocalTransfer(transferId);
-
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', '/upload');
-      xhr.setRequestHeader('X-ParTab-Transfer-ID', transferId);
-
-      xhr.upload.onprogress = e => {
-        if (e.lengthComputable) {
-          const p = Math.round(e.loaded / e.total * 100);
-          progressBar.style.width = p + '%';
-          progressLabel.textContent = `Uploading… ${p}%`;
+      try {
+        while (selectedFiles.length) {
+          const file = selectedFiles[0];
+          await uploadFile(file, offset => {
+            const percent = total ? Math.floor(100 * (savedBytes + offset) / total) : 0;
+            progressBar.style.width = percent + '%';
+            progressLabel.textContent = 'Uploading ' + file.name + ' · ' + percent + '%';
+          });
+          savedBytes += file.size;
+          selectedFiles.shift();
         }
-      };
-
-      xhr.onload = () => {
+        toast('✔ ' + count + ' file(s) saved', 'success');
+        fileInput.value = '';
+      } catch (error) {
+        toast(error.permanent ? error.message + ' · Check access or reselect files' :
+          'Upload paused · Tap Upload Files to retry', 'error');
+      } finally {
         progressWrap.style.display = 'none';
-        uploadBtn.disabled = false;
-
-        if (xhr.status === 200) {
-          const r = JSON.parse(xhr.responseText);
-          toast(`✔ ${r.saved.length} file(s) saved`, 'success');
-
-          selectedFiles = [];
-          fileInput.value = '';
-          queueList.innerHTML = '';
-          uploadBtn.style.display = 'none';
-
-          scheduleFilesReload();
-        } else {
-          toast('Upload failed', 'error');
-        }
-      };
-
-      xhr.onerror = () => {
-        progressWrap.style.display = 'none';
-        uploadBtn.disabled = false;
-        toast('Network error', 'error');
-      };
-
-      xhr.send(fd);
+        fileInput.disabled = uploadBtn.disabled = false;
+        renderQueue();
+        scheduleFilesReload();
+      }
     });
 
     // Keep gestures on the list so live file refreshes need no new listeners.
