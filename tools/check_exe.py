@@ -29,7 +29,8 @@ def check(binary):
         for key in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV"):
             env.pop(key, None)
         if os.name == "nt":
-            env["PATH"] = os.pathsep.join([env["SystemRoot"], env["SystemRoot"] + r"\System32"])
+            root = os.environ["SystemRoot"]
+            env["PATH"] = os.pathsep.join([root, os.path.join(root, "System32")])
         process = subprocess.Popen([str(exe)], cwd=folder, env=env)
         try:
             for _ in range(120):
