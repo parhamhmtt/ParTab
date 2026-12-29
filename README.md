@@ -16,7 +16,10 @@ ParTab runs a lightweight Python server on the host computer and exposes a respo
 
 Don't want to install Python? Download the prebuilt Windows executable from GitHub Releases.
 
-**Current release:** `Partab-v2.0.0.exe`
+**Windows release:** `Partab-v2.0.0.exe`
+
+> To try resumable uploads and the new queue controls, follow [Quick Start](#-quick-start)
+> and run the `feature/resumable-uploads` branch from source.
 
 [**Download from GitHub Releases →**](https://github.com/parhamhmtt/ParTab/releases)
 
@@ -36,7 +39,9 @@ After downloading:
 - ⚡ Fast local file transfer over Wi-Fi
 - 📱 Works from mobile and desktop browsers
 - 🖥️ Responsive desktop & mobile interface
-- 📂 Multi-file upload support
+- 📂 Select multiple files and remove individual items before uploading
+- ⏯️ Resume interrupted uploads automatically when Wi-Fi reconnects
+- 👀 Hold a file to preview images, videos, audio, PDFs, text, and Office excerpts
 - 🖱️ Drag & drop uploads on desktop
 - 📊 Real-time upload progress
 - 📡 Live upload progress is visible on other connected devices
@@ -86,6 +91,7 @@ After downloading:
 ```bash
 git clone https://github.com/parhamhmtt/ParTab.git
 cd ParTab
+git switch feature/resumable-uploads
 ```
 
 ## 2 · Install Dependencies
@@ -98,6 +104,7 @@ Current dependencies include:
 
 - `psutil`
 - `qrcode[pil]`
+- `pypdfium2` for PDF previews
 
 ## 3 · Run ParTab
 
@@ -137,9 +144,9 @@ No app needs to be installed on the phone or tablet.
 ## Upload Files
 
 1. Open ParTab in a browser.
-2. Tap **Choose Files** or drag files into the drop area.
-3. Select one or more files.
-4. Tap **Upload Files**.
+2. Tap **Tap to choose files** and select one or more files, or drag them into the drop area.
+3. Review the queue. Tap **×** beside any file to remove it from this batch. The original stays on your device.
+4. Tap **Upload Files** to send the remaining files. The × buttons disappear while the upload is running.
 
 Uploaded files are stored in:
 
@@ -147,12 +154,20 @@ Uploaded files are stored in:
 uploads/
 ```
 
-Keep the tab open during uploads. If Wi-Fi drops, ParTab retries automatically
-and resumes from the bytes saved on the host. If retries stop, tap **Upload Files**
-again with the same selection. Files already saved are removed from the queue.
-Reloading the page, closing it, or reselecting files starts a new transfer.
-Inactive partial uploads expire after 24 hours and are cleaned up on startup
-or subsequent upload activity.
+### Resume after a Wi-Fi interruption
+
+**Keep the upload tab open.** If the connection drops, ParTab displays
+**Upload paused · Reconnecting…**. Reconnect to the same network and leave
+the host running at the same address. ParTab checks how many bytes the host
+saved and continues from there.
+
+If automatic retries stop, tap **Upload Files** again in the same tab.
+Completed files drop out of the queue, so you only retry the unfinished files.
+Refreshing or closing the page, or selecting the files again, starts a new transfer.
+The host cleans up partial uploads after 24 hours of inactivity on its next
+startup or during subsequent upload activity.
+
+### Track upload progress
 
 While an upload is running, other connected ParTab pages receive its progress in real time through SSE.
 
@@ -172,6 +187,20 @@ video.mp4
 ```
 
 Incomplete uploads are written to a temporary staging directory and are not shown in the normal file list until the upload completes successfully.
+
+## Quick Preview
+
+Press and hold a supported file in the uploaded file list for half a second,
+then release. A quick tap downloads the file. On a keyboard, focus the file
+row and hold **Space**. Tap outside the preview or press **Esc** to close it.
+
+- **PDFs:** Swipe sideways, scroll the mouse wheel, or use the arrow keys to change pages.
+- **Images, audio, and video:** View images or use the browser’s playback controls.
+  ParTab offers previews for MP4, MOV, MKV, AVI, WebM, and other movie formats.
+  Playback depends on your browser’s support for the file format and codecs.
+  If playback fails, choose **Download video** to open the original in a local player.
+- **Text and Office files:** Scroll through plain text or a text excerpt from
+  DOCX, XLSX, or PPTX files. Download the original to see the full formatting.
 
 ## Download Files
 
@@ -495,10 +524,12 @@ ParTab/
 │   ├── network.py             # Local IP / port handling
 │   ├── page.py                # HTML template loading
 │   ├── paths.py               # Runtime/resource paths
+│   ├── preview.py             # Media streaming, PDF pages, and text previews
 │   ├── qr.py                  # QR generation
 │   ├── security.py            # Secure mode & approval state
 │   ├── server.py              # Threaded server lifecycle
-│   └── state.py               # Shared runtime state
+│   ├── state.py               # Shared runtime state
+│   └── transfers.py           # Resumable upload sessions and saved offsets
 │
 ├── templates/
 │   ├── index.html             # Main web interface
@@ -588,7 +619,8 @@ netsh advfirewall firewall delete rule name="ParTab"
 | QR code does not open ParTab | Open the displayed Mobile URL manually |
 | URL shows `127.0.0.1` | Check Wi-Fi/VPN/network adapter configuration and restart ParTab |
 | Windows blocks the connection | Add a firewall rule for the active ParTab port |
-| Upload is interrupted | Retry the upload; incomplete files are not exposed as completed files |
+| Upload is interrupted | Keep the tab open and reconnect. If retries stop, tap **Upload Files** again without reselecting files. |
+| A movie won’t play | Choose **Download video** and open the file in a player that supports its codecs. |
 | Device is stuck on the approval page | Approve it from **Requests**, or switch the host back to `INSECURE` |
 | A rejected device should be allowed again | Switch to `INSECURE`, or re-enable `SECURED` and let it request access again |
 | Exit cannot close a browser tab | The browser may block `window.close()` for manually opened tabs; ParTab shows a stopped screen instead |
